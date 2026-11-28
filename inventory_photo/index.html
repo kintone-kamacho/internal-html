@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>品目ビューア</title>
-<link rel="icon" href="../assets/icons/tai.png" type="image/png">
+  <link rel="icon" href="../assets/icons/tai.png" type="image/png">
 <style>
 :root{--bg:#f4f5f3;--card:#fff;--ink:#1e292d;--sub:#66737a;--line:#d9ded9;--ac:#1b6a78;--acbg:#e1f0f2;--tag:#b86e00;--tagbg:#fdf0da;--sh:0 1px 2px rgba(20,40,45,.06),0 6px 18px rgba(20,40,45,.06)}
 @media(prefers-color-scheme:dark){:root{--bg:#161b1d;--card:#1f2629;--ink:#e6ecee;--sub:#93a2a8;--line:#333e42;--ac:#5cc0d0;--acbg:#1b3a40;--tag:#f0b45a;--tagbg:#3a2d16}}
@@ -57,6 +57,10 @@ figcaption{padding:8px 12px;font-size:13px;color:var(--sub)}
 h2{font-size:30px;margin:18px 0 0;color:var(--ac);letter-spacing:.03em}.name{font-size:20px;margin:2px 0;font-weight:600}
 #lb{position:fixed;inset:0;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;z-index:20;cursor:zoom-out}
 #lb img{max-width:96vw;max-height:96vh}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--sub);margin:4px 0 18px;transition:.15s}
+.drop b{display:block;font-size:17px;color:var(--ink);margin-bottom:2px}
+body.dragging .drop,.drop.over{border-color:var(--ac);background:var(--acbg);color:var(--ac)}
+body.dragging #setup{outline:3px dashed var(--ac);outline-offset:4px}
 .hide{display:none!important}
 @media(max-width:700px){header{grid-template-columns:1fr auto;padding:10px 14px}header h1{font-size:20px;grid-column:1/-1;grid-row:1}.hl{grid-row:2}.hr{grid-row:2}#q{font-size:18px}.kv{grid-template-columns:80px 1fr}thead{display:none}table,tbody,tr,td{display:block}tr.r{padding:8px 10px;border-bottom:1px solid var(--line)}td{border:0;padding:1px 0}}
 </style>
@@ -68,11 +72,13 @@ h2{font-size:30px;margin:18px 0 0;color:var(--ac);letter-spacing:.03em}.name{fon
 </header>
 <main>
 <section id="setup" class="hide">
-  <h2>最初に2つ登録します</h2>
+  <h2>CSVと写真フォルダを登録します</h2>
+  <div class="drop" id="drop"><b>ここにドラッグ&ドロップ</b>CSVファイルと写真フォルダを、まとめて(または1つずつ)落とせます。自動で振り分けます。</div>
   <ol>
     <li><div class="row"><button id="pickCsv" class="pri">CSVを選ぶ</button><span id="csvName" class="ok"></span></div></li>
     <li><div class="row"><button id="pickDir" class="pri">写真フォルダを選ぶ</button><span id="dirName" class="ok"></span></div></li>
   </ol>
+  <div class="row"><button id="go" class="pri hide">この設定で開く</button></div>
   <p class="stat">登録した場所はこのブラウザに記憶されます。次回からは自動で読み込み、CSVや写真が更新されても「更新」で反映されます。Chrome / Edge で開いてください。</p>
   <div id="warn" class="stat"></div>
 </section>
@@ -154,12 +160,33 @@ async function boot(){
   if(st.csvH&&st.dirH){if(await perm(st.csvH)&&await perm(st.dirH))return start();show('reauth');return}
   setupUI();show('setup')
 }
-function setupUI(){$('#csvName').textContent=st.csvH?'✓ '+st.csvH.name:'';$('#dirName').textContent=st.dirH?'✓ '+st.dirH.name:'';
-  if(st.csvH&&st.dirH)start()}
-$('#pickCsv').onclick=async()=>{try{[st.csvH]=await showOpenFilePicker({types:[{description:'CSV',accept:{'text/csv':['.csv']}}]});await kv('put','csv',st.csvH);setupUI()}catch(e){}};
-$('#pickDir').onclick=async()=>{try{st.dirH=await showDirectoryPicker();await kv('put','dir',st.dirH);setupUI()}catch(e){}};
+function labels(){$('#csvName').textContent=st.csvH?'✓ '+st.csvH.name:'';$('#dirName').textContent=st.dirH?'✓ '+st.dirH.name:'';$('#go').classList.toggle('hide',!(st.csvH&&st.dirH))}
+function setupUI(){labels();if(st.csvH&&st.dirH)start()}
+async function register(h){
+  const had=!!(st.csvH&&st.dirH);
+  if(h.kind==='directory'){st.dirH=h;await kv('put','dir',h)}
+  else if(/\.csv$/i.test(h.name)){st.csvH=h;await kv('put','csv',h)}
+  else{$('#warn').textContent='「'+h.name+'」はCSVでもフォルダでもないため無視しました。';return}
+  $('#warn').textContent='';labels();
+  if(!had&&st.csvH&&st.dirH)start();
+}
+$('#pickCsv').onclick=async()=>{try{const[h]=await showOpenFilePicker({types:[{description:'CSV',accept:{'text/csv':['.csv']}}]});await register(h)}catch(e){}};
+$('#pickDir').onclick=async()=>{try{await register(await showDirectoryPicker())}catch(e){}};
+$('#go').onclick=async()=>{if(await perm(st.csvH,true)&&await perm(st.dirH,true))start()};
+const setupOpen=()=>!$('#setup').classList.contains('hide');
+let dn=0;
+document.addEventListener('dragenter',e=>{if(setupOpen()){dn++;document.body.classList.add('dragging')}});
+document.addEventListener('dragleave',e=>{if(setupOpen()&&--dn<=0){dn=0;document.body.classList.remove('dragging')}});
+document.addEventListener('dragover',e=>{if(setupOpen())e.preventDefault()});
+document.addEventListener('drop',async e=>{
+  if(!setupOpen())return;e.preventDefault();dn=0;document.body.classList.remove('dragging');
+  const its=[...e.dataTransfer.items].filter(i=>i.kind==='file');
+  const hs=await Promise.all(its.map(i=>i.getAsFileSystemHandle?i.getAsFileSystemHandle():null));
+  if(hs.some(h=>!h)){$('#warn').textContent='このブラウザではドラッグ&ドロップに対応していません。ボタンから選んでください。';return}
+  for(const h of hs)await register(h);
+});
 $('#allow').onclick=async()=>{if(await perm(st.csvH,true)&&await perm(st.dirH,true))start()};
-$('#resetb').onclick=()=>{setupUI();show('setup')};
+$('#resetb').onclick=()=>{labels();show('setup')};
 async function start(){
   try{await loadCsv();await scanPhotos()}catch(e){alert('読み込めませんでした: '+e.message);show('setup');return}
   buildFilters();show('listV');route();
