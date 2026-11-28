@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>品目ビューア</title>
-  <link rel="icon" href="../assets/icons/tai.png" type="image/png">
 <style>
 :root{--bg:#f4f5f3;--card:#fff;--ink:#1e292d;--sub:#66737a;--line:#d9ded9;--ac:#1b6a78;--acbg:#e1f0f2;--tag:#b86e00;--tagbg:#fdf0da;--sh:0 1px 2px rgba(20,40,45,.06),0 6px 18px rgba(20,40,45,.06)}
 @media(prefers-color-scheme:dark){:root{--bg:#161b1d;--card:#1f2629;--ink:#e6ecee;--sub:#93a2a8;--line:#333e42;--ac:#5cc0d0;--acbg:#1b3a40;--tag:#f0b45a;--tagbg:#3a2d16}}
@@ -241,7 +240,7 @@ function renderList(){
   $('#rows').innerHTML=sl.length?sl.map((it,i)=>{
     const np=photoOf(it).filter(p=>p.h).length;
     return `<tr class="r" tabindex="0" data-i="${i}"><td class="pn">${esc(it.no)}</td><td>${esc(it.nm)}</td><td class="spec">${esc(it.sp)}</td><td>${esc(it.lc)}</td>
-    <td class="mk"><span class="${it.tags.length?'':'off'}" title="タグ">🏷</span> <span class="${np?'':'off'}" title="写真">📷${np||''}</span> <span class="${it.memo?'':'off'}" title="メモ">📝</span></td></tr>`}).join('')
+    <td class="mk"><span class="${it.tags.length?'':'off'}" title="${it.tags.length?'タグ: '+esc(it.tags.join(' / ')):'タグなし'}">🔖</span> <span class="${np?'':'off'}" title="${np?'写真 '+np+'枚':'写真なし'}">📷${np||''}</span> <span class="${it.memo?'':'off'}" title="${it.memo?'メモ: '+esc(it.memo):'メモなし'}">📝</span></td></tr>`}).join('')
    :`<tr><td colspan="5" class="empty">該当する品目がありません</td></tr>`;
   $('#more').classList.toggle('hide',st.shown>=n);
 }
