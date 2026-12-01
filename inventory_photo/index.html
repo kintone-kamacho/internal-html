@@ -72,10 +72,10 @@ body.dragging #setup{outline:3px dashed var(--ac);outline-offset:4px}
 </header>
 <main>
 <section id="setup" class="hide">
-  <h2>CSVと写真フォルダを登録します</h2>
-  <div class="drop" id="drop"><b>ここにドラッグ&ドロップ</b>CSVファイルと写真フォルダを、まとめて(または1つずつ)落とせます。自動で振り分けます。</div>
+  <h2>出力保存CSVと写真フォルダを登録します</h2>
+  <div class="drop" id="drop"><b>ここにドラッグ&ドロップ</b>「出力保存」で始まるCSVを複数まとめて、写真フォルダと一緒に(または1つずつ)落とせます。自動で振り分けます。</div>
   <ol>
-    <li><div class="row"><button id="pickCsv" class="pri">CSVを選ぶ</button><span id="csvName" class="ok"></span></div></li>
+    <li><div class="row"><button id="pickCsv" class="pri">CSVを選ぶ(複数可)</button><button id="clrCsv" class="hide">CSVをクリア</button><span id="csvName" class="ok"></span></div></li>
     <li><div class="row"><button id="pickDir" class="pri">写真フォルダを選ぶ</button><span id="dirName" class="ok"></span></div></li>
   </ol>
   <div class="row"><button id="go" class="pri hide">この設定で開く</button></div>
@@ -114,7 +114,7 @@ body.dragging #setup{outline:3px dashed var(--ac);outline-offset:4px}
 <script>
 const $=s=>document.querySelector(s);
 const norm=s=>(s||'').normalize('NFKC').toLowerCase().replace(/[\s\-ー‐‑–—−_]/g,'');
-const st={items:[],tags:[],locs:[],sel:new Set(),res:[],shown:0,csvH:null,dirH:null,csvMod:0,photos:new Map(),cur:-1,urls:[]};
+const st={items:[],tags:[],locs:[],sel:new Set(),res:[],shown:0,csvHs:[],dirH:null,csvSig:'',photos:new Map(),cur:-1,urls:[]};
 const PAGE=100;
 const IMG=/\.(jpe?g|png|gif|webp|bmp|heic)$/i;
 
@@ -127,19 +127,36 @@ function parseCSV(t){const rows=[];let r=[],c='',q=false;for(let i=0;i<t.length;
  if(c!==''||r.length){r.push(c);rows.push(r)}return rows}
 function decode(buf){try{return new TextDecoder('utf-8',{fatal:true}).decode(buf).replace(/^\uFEFF/,'')}catch(e){return new TextDecoder('shift_jis').decode(buf)}}
 
+const CSV_RE=/^出力保存.*\.csv$/i;
+async function csvFiles(){const out=[];for(const h of st.csvHs){try{out.push(await h.getFile())}catch(e){}}return out}
+const sigOf=fs=>fs.map(f=>f.name+':'+f.lastModified+':'+f.size).join('|');
+/* 複数CSV: 更新日時が新しいファイルを基準にし、空欄だけを他のファイルで埋める(写真番号が被れば新しい方) */
 async function loadCsv(){
-  const f=await st.csvH.getFile();st.csvMod=f.lastModified;
-  const rows=parseCSV(decode(await f.arrayBuffer()));
-  const h=rows.shift().map(x=>x.trim()),ix=n=>h.indexOf(n);
-  const C={no:ix('品番'),nm:ix('品名'),sp:ix('仕様'),lc:ix('保管場所'),p:['写真1','写真2','写真3'].map(ix),me:ix('メモ'),tg:ix('タグ'),dt:ix('撮影日時')};
-  const g=(r,i)=>i<0?'':(r[i]||'').trim();
-  st.items=rows.filter(r=>g(r,C.no)).map(r=>{
-    const it={no:g(r,C.no),nm:g(r,C.nm),sp:g(r,C.sp),lc:g(r,C.lc),memo:g(r,C.me),
-      tags:g(r,C.tg).split(/[;；,、]/).map(s=>s.trim()).filter(Boolean),
-      pn:C.p.map(i=>g(r,i)).filter(Boolean),dt:g(r,C.dt)};
-    it.k=norm(it.no);it.all=norm(it.no+it.nm+it.sp);
-    it.dts={};it.dt.split(';').forEach(s=>{const m=s.match(/^(\d+)\s*=\s*(.+)$/);if(m)it.dts[+m[1]]=m[2].trim()});
-    return it});
+  const fs=await csvFiles();
+  if(!fs.length)throw new Error('出力保存CSVが見つかりません');
+  st.csvSig=sigOf(fs);
+  fs.sort((a,b)=>b.lastModified-a.lastModified);
+  const map=new Map(),g=(r,i)=>i<0?'':(r[i]||'').trim();
+  for(const f of fs){
+    const rows=parseCSV(decode(await f.arrayBuffer()));if(!rows.length)continue;
+    const h=rows.shift().map(x=>x.trim()),ix=n=>h.indexOf(n);
+    const C={no:ix('品番'),nm:ix('品名'),sp:ix('仕様'),lc:ix('保管場所'),p:['写真1','写真2','写真3'].map(ix),me:ix('メモ'),tg:ix('タグ'),dt:ix('撮影日時')};
+    for(const r of rows){
+      const no=g(r,C.no);if(!no)continue;
+      const n={no,nm:g(r,C.nm),sp:g(r,C.sp),lc:g(r,C.lc),memo:g(r,C.me),
+        tags:g(r,C.tg).split(/[;；,、]/).map(s=>s.trim()).filter(Boolean),
+        ps:C.p.map(i=>g(r,i)),dts:{}};
+      g(r,C.dt).split(';').forEach(s=>{const m=s.match(/^(\d+)\s*=\s*(.+)$/);if(m)n.dts[+m[1]]=m[2].trim()});
+      const k=norm(no),o=map.get(k);
+      if(!o){map.set(k,n);continue}
+      for(const x of ['nm','sp','lc','memo'])if(!o[x])o[x]=n[x];
+      if(!o.tags.length)o.tags=n.tags;
+      for(let i=0;i<3;i++)if(!o.ps[i])o.ps[i]=n.ps[i];
+      for(const d in n.dts)if(!(d in o.dts))o.dts[d]=n.dts[d];
+    }
+  }
+  st.items=[...map.values()].map(it=>{it.pn=it.ps.filter(Boolean);it.k=norm(it.no);it.all=norm(it.no+it.nm+it.sp);
+    it.dt=Object.entries(it.dts).map(([a,b])=>a+'='+b).join(';');return it});
   st.tags=[...new Set(st.items.flatMap(i=>i.tags))].sort((a,b)=>a.localeCompare(b,'ja'));
   st.locs=[...new Set(st.items.flatMap(i=>i.lc.split('/').map(s=>s.trim()).filter(Boolean)))].sort((a,b)=>a.localeCompare(b,'ja',{numeric:true}));
   st.sel=new Set([...st.sel].filter(t=>st.tags.includes(t)));
@@ -153,26 +170,32 @@ const photoOf=(it)=>it.pn.map((n,i)=>({n,i,h:st.photos.get(n.toLowerCase())}));
 /* ---- 起動 ---- */
 const show=id=>{['setup','reauth','listV','detV'].forEach(x=>$('#'+x).classList.toggle('hide',x!==id));
   const on=id==='listV'||id==='detV';$('#reload').classList.toggle('hide',!on);$('#resetb').classList.toggle('hide',!on)};
+async function permAll(ask){for(const h of [...st.csvHs,st.dirH])if(!await perm(h,ask))return false;return true}
 async function perm(h,ask){if(!h)return false;const o={mode:'read'};if(await h.queryPermission(o)==='granted')return true;return ask?(await h.requestPermission(o))==='granted':false}
 async function boot(){
   if(!window.showOpenFilePicker){show('setup');$('#warn').textContent='このブラウザは対応していません。Chrome か Edge で開いてください。';$('#pickCsv').disabled=$('#pickDir').disabled=true;return}
-  try{st.csvH=await kv('get','csv');st.dirH=await kv('get','dir')}catch(e){}
-  if(st.csvH&&st.dirH){if(await perm(st.csvH)&&await perm(st.dirH))return start();show('reauth');return}
+  try{st.csvHs=(await kv('get','csvs'))||[];if(!st.csvHs.length){const o=await kv('get','csv');if(o)st.csvHs=[o]}st.dirH=await kv('get','dir')}catch(e){}
+  if(st.csvHs.length&&st.dirH){if(await permAll())return start();show('reauth');return}
   setupUI();show('setup')
 }
-function labels(){$('#csvName').textContent=st.csvH?'✓ '+st.csvH.name:'';$('#dirName').textContent=st.dirH?'✓ '+st.dirH.name:'';$('#go').classList.toggle('hide',!(st.csvH&&st.dirH))}
-function setupUI(){labels();if(st.csvH&&st.dirH)start()}
+function labels(){$('#csvName').textContent=st.csvHs.length?'✓ '+st.csvHs.length+'件: '+st.csvHs.map(h=>h.name).join(', '):'';$('#clrCsv').classList.toggle('hide',!st.csvHs.length);$('#dirName').textContent=st.dirH?'✓ '+st.dirH.name:'';$('#go').classList.toggle('hide',!(st.csvHs.length&&st.dirH))}
+function setupUI(){labels();if(st.csvHs.length&&st.dirH)start()}
 async function register(h){
-  const had=!!(st.csvH&&st.dirH);
+  const had=!!(st.csvHs.length&&st.dirH);
   if(h.kind==='directory'){st.dirH=h;await kv('put','dir',h)}
-  else if(/\.csv$/i.test(h.name)){st.csvH=h;await kv('put','csv',h)}
-  else{$('#warn').textContent='「'+h.name+'」はCSVでもフォルダでもないため無視しました。';return}
+  else if(CSV_RE.test(h.name)){
+    let dup=-1;for(let i=0;i<st.csvHs.length;i++){if(st.csvHs[i].name===h.name&&await st.csvHs[i].isSameEntry(h)){dup=i;break}}
+    if(dup>=0)st.csvHs[dup]=h;else st.csvHs.push(h);
+    await kv('put','csvs',st.csvHs);
+  }
+  else{$('#warn').textContent='「'+h.name+'」は「出力保存」で始まるCSVでも写真フォルダでもないため無視しました。';return}
   $('#warn').textContent='';labels();
-  if(!had&&st.csvH&&st.dirH)start();
+  if(!had&&st.csvHs.length&&st.dirH)start();
 }
-$('#pickCsv').onclick=async()=>{try{const[h]=await showOpenFilePicker({types:[{description:'CSV',accept:{'text/csv':['.csv']}}]});await register(h)}catch(e){}};
+$('#pickCsv').onclick=async()=>{try{const hs=await showOpenFilePicker({multiple:true,types:[{description:'CSV',accept:{'text/csv':['.csv']}}]});for(const h of hs)await register(h)}catch(e){}};
 $('#pickDir').onclick=async()=>{try{await register(await showDirectoryPicker())}catch(e){}};
-$('#go').onclick=async()=>{if(await perm(st.csvH,true)&&await perm(st.dirH,true))start()};
+$('#go').onclick=async()=>{if(await permAll(true))start()};
+$('#clrCsv').onclick=async()=>{st.csvHs=[];await kv('put','csvs',[]);$('#warn').textContent='';labels()};
 const setupOpen=()=>!$('#setup').classList.contains('hide');
 let dn=0;
 document.addEventListener('dragenter',e=>{if(setupOpen()){dn++;document.body.classList.add('dragging')}});
@@ -185,22 +208,21 @@ document.addEventListener('drop',async e=>{
   if(hs.some(h=>!h)){$('#warn').textContent='このブラウザではドラッグ&ドロップに対応していません。ボタンから選んでください。';return}
   for(const h of hs)await register(h);
 });
-$('#allow').onclick=async()=>{if(await perm(st.csvH,true)&&await perm(st.dirH,true))start()};
+$('#allow').onclick=async()=>{if(await permAll(true))start()};
 $('#resetb').onclick=()=>{labels();show('setup')};
 async function start(){
   try{await loadCsv();await scanPhotos()}catch(e){alert('読み込めませんでした: '+e.message);show('setup');return}
   buildFilters();show('listV');route();
 }
 async function refresh(){
-  if(!await perm(st.csvH,true)||!await perm(st.dirH,true))return;
-  const f=await st.csvH.getFile();
-  if(f.lastModified!==st.csvMod)await loadCsv();
+  if(!await permAll(true))return;
+  if(sigOf(await csvFiles())!==st.csvSig)await loadCsv();
   await scanPhotos();buildFilters();route(true);
   $('#stat').textContent+=' ✓更新';
 }
 $('#reload').onclick=refresh;
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&st.csvH&&st.items.length)quiet()});
-async function quiet(){try{if(await perm(st.csvH)&&await perm(st.dirH)){const f=await st.csvH.getFile();if(f.lastModified!==st.csvMod){await loadCsv();await scanPhotos();buildFilters();search()}}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&st.csvHs.length&&st.items.length)quiet()});
+async function quiet(){try{if(await permAll()){if(sigOf(await csvFiles())!==st.csvSig){await loadCsv();await scanPhotos();buildFilters();search()}}}catch(e){}}
 
 /* ---- 検索UI ---- */
 function buildFilters(){
